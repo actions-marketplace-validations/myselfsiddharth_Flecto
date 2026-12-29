@@ -761,7 +761,7 @@ describe('the baseline ref cannot be chosen or weaponized from .flectorc (#121)'
   function repoWithHostileCommit(rc) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-ref-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
-    git('init', '-q', '.');
+    git('init', '-q', '-b', 'trunk', '.');
     git('config', 'user.email', 'test@example.com');
     git('config', 'user.name', 'test');
     git('config', 'commit.gpgsign', 'false');
@@ -850,7 +850,7 @@ describe('the baseline ref cannot be chosen or weaponized from .flectorc (#121)'
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-shadow-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     try {
-      git('init', '-q', '.');
+      git('init', '-q', '-b', 'trunk', '.');
       git('config', 'user.email', 'test@example.com');
       git('config', 'user.name', 'test');
       git('config', 'commit.gpgsign', 'false');
@@ -971,7 +971,7 @@ describe('the baseline ref cannot be chosen or weaponized from .flectorc (#121)'
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-extref-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     try {
-      git('init', '-q', '.');
+      git('init', '-q', '-b', 'trunk', '.');
       git('config', 'user.email', 'test@example.com');
       git('config', 'user.name', 'test');
       git('config', 'commit.gpgsign', 'false');
@@ -1058,7 +1058,7 @@ describe('the baseline ref cannot be chosen or weaponized from .flectorc (#121)'
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-link-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     try {
-      git('init', '-q', '.');
+      git('init', '-q', '-b', 'trunk', '.');
       git('config', 'user.email', 'test@example.com');
       git('config', 'user.name', 'test');
       git('config', 'commit.gpgsign', 'false');
@@ -1085,7 +1085,7 @@ describe('the baseline ref cannot be chosen or weaponized from .flectorc (#121)'
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-linkbase-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     try {
-      git('init', '-q', '.');
+      git('init', '-q', '-b', 'trunk', '.');
       git('config', 'user.email', 'test@example.com');
       git('config', 'user.name', 'test');
       git('config', 'commit.gpgsign', 'false');
@@ -1113,7 +1113,7 @@ describe('the baseline ref cannot be chosen or weaponized from .flectorc (#121)'
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-linksub-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
     try {
-      git('init', '-q', '.');
+      git('init', '-q', '-b', 'trunk', '.');
       git('config', 'user.email', 'test@example.com');
       git('config', 'user.name', 'test');
       git('config', 'commit.gpgsign', 'false');
@@ -1557,7 +1557,7 @@ describe('a file the baseline commit does not have (--new-files)', () => {
   function repoAddingAFile(newContent, rc = null) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-newfile-')));
     const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
-    git('init', '-q', '.');
+    git('init', '-q', '-b', 'trunk', '.');
     git('config', 'user.email', 'test@example.com');
     git('config', 'user.name', 'test');
     git('config', 'commit.gpgsign', 'false');
@@ -1653,8 +1653,34 @@ describe('a file the baseline commit does not have (--new-files)', () => {
       const run = runFlecto(dir, ['ci', 'config/new.yaml', '--snapshot-ref', 'HEAD~1']);
       assert.equal(run.status, 1);
       assert.match(run.stderr, /Refusing "newFiles" declared in \.flectorc/);
+      // newFiles does not point at a baseline, so its refusal explains the
+      // rename risk instead of the snapshotRef reason (#244).
+      assert.match(run.stderr, /a renamed file looks new/);
+      assert.match(run.stderr, /Pass --new-files on the command line/);
+      assert.doesNotMatch(run.stderr, /HEAD/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('newFiles: "fail" in .flectorc is allowed, while non-"fail" values are still refused', () => {
+    const allowedDir = repoAddingAFile('replicas: 2\n', { newFiles: 'fail' });
+    try {
+      const run = runFlecto(allowedDir, ['ci', 'config/new.yaml', '--snapshot-ref', 'HEAD~1']);
+      assert.equal(run.status, 1);
+      assert.doesNotMatch(run.stderr, /Refusing "newFiles" declared in \.flectorc/);
+      assert.match(run.stderr, /is not in HEAD~1/);
+    } finally {
+      rmSync(allowedDir, { recursive: true, force: true });
+    }
+
+    const refusedDir = repoAddingAFile('replicas: 2\n', { newFiles: 'ignore' });
+    try {
+      const run = runFlecto(refusedDir, ['ci', 'config/new.yaml', '--snapshot-ref', 'HEAD~1']);
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, /Refusing "newFiles" declared in \.flectorc/);
+    } finally {
+      rmSync(refusedDir, { recursive: true, force: true });
     }
   });
 
@@ -1664,6 +1690,69 @@ describe('a file the baseline commit does not have (--new-files)', () => {
       const run = runFlecto(dir, ['ci', 'config/new.yaml', '--snapshot-ref', 'HEAD~1', '--new-files', 'maybe']);
       assert.equal(run.status, 1);
       assert.match(run.stderr, /--new-files must be fail or added/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a baseline that resolves to an empty document is called out (#219)', () => {
+  /**
+   * A repo whose base commit has `app.yaml` with `baseContent`, and whose
+   * working tree has it with `currentContent`.
+   * @param {string} baseContent
+   * @param {string} currentContent
+   * @returns {string}
+   */
+  function repoWithBaseline(baseContent, currentContent) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'flecto-sec-emptybase-')));
+    const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+    git('init', '-q', '-b', 'trunk', '.');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'test');
+    git('config', 'commit.gpgsign', 'false');
+    writeFileSync(join(dir, 'app.yaml'), baseContent, 'utf8');
+    git('add', '-A');
+    git('commit', '-qm', 'base');
+    writeFileSync(join(dir, 'app.yaml'), currentContent, 'utf8');
+    return dir;
+  }
+  const ci = (dir) => runFlecto(dir, ['ci', 'app.yaml', '--snapshot-ref', 'HEAD', '--fail-on', 'policy,error']);
+  const WARNING = /\[warn\] Baseline for "app\.yaml" at HEAD is an empty document/;
+
+  test('warns, names the file and the ref, and leaves the exit code alone', () => {
+    for (const empty of ['', '{}\n']) {
+      const dir = repoWithBaseline(empty, 'pool: 500\ntls: false\n');
+      try {
+        const run = ci(dir);
+        assert.equal(run.status, 0, run.stderr);
+        assert.match(run.stderr, WARNING);
+        assert.match(run.stderr, /Add "added" to --fail-on/);
+        const [entry] = JSON.parse(run.stdout);
+        assert.deepEqual(entry.envelope.changes.map((c) => `${c.type} ${c.path}`).sort(), ['added pool', 'added tls']);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('does not warn for an ordinary baseline', () => {
+    const dir = repoWithBaseline('pool: 5\n', 'pool: 500\ntls: false\n');
+    try {
+      const run = ci(dir);
+      assert.equal(run.status, 0, run.stderr);
+      assert.doesNotMatch(run.stderr, /empty document/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('does not warn when the current file is empty too', () => {
+    const dir = repoWithBaseline('', '');
+    try {
+      const run = ci(dir);
+      assert.equal(run.status, 0, run.stderr);
+      assert.doesNotMatch(run.stderr, /empty document/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
